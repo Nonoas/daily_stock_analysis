@@ -89,6 +89,7 @@ class AnalysisService:
         portfolio_context: Optional[Dict[str, Any]] = None,
         report_language: Optional[str] = None,
         analysis_target: Optional[Any] = None,
+        analysis_result_callback: Optional[Callable[[Any], None]] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         执行股票分析
@@ -172,7 +173,10 @@ class AnalysisService:
                 return None
             
             # 构建响应
-            return self._build_analysis_response(result, query_id, report_type=rt.value)
+            response = self._build_analysis_response(result, query_id, report_type=rt.value)
+            if analysis_result_callback is not None:
+                analysis_result_callback(result)
+            return response
             
         except Exception as e:
             self.last_error = str(e)

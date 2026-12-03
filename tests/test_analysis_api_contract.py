@@ -1455,6 +1455,26 @@ class AnalysisApiContractTestCase(unittest.TestCase):
         )
         self.assertTrue(pipeline_instance.process_single_stock.call_args.kwargs["force_refresh"])
 
+    def test_analysis_service_exposes_successful_result_for_batch_notification(self) -> None:
+        service = object.__new__(AnalysisService)
+        pipeline_instance = MagicMock()
+        analysis_result = SimpleNamespace(code="600519", success=True)
+        pipeline_instance.process_single_stock.return_value = analysis_result
+        captured = []
+
+        with patch("src.config.get_config", return_value=SimpleNamespace()), patch(
+            "src.core.pipeline.StockAnalysisPipeline", return_value=pipeline_instance,
+        ), patch.object(
+            AnalysisService, "_build_analysis_response", return_value={"stock_code": "600519"},
+        ):
+            response = service.analyze_stock(
+                "600519", send_notification=False, analysis_result_callback=captured.append,
+            )
+
+        self.assertEqual(response, {"stock_code": "600519"})
+        self.assertEqual(captured, [analysis_result])
+        self.assertFalse(pipeline_instance.process_single_stock.call_args.kwargs["single_stock_notify"])
+
     def test_analysis_service_passes_request_skills_to_pipeline(self) -> None:
         service = object.__new__(AnalysisService)
         pipeline_instance = MagicMock()
@@ -4482,6 +4502,86 @@ class BatchTaskQueueContractTestCase(unittest.TestCase):
         self.assertEqual(queue._tasks, {})
         self.assertEqual(queue._analyzing_stocks, {})
         self.assertEqual(queue._futures, {})
+
+    def test_web_batch_waits_and_sends_one_aggregate_notification(self) -> None:
+        class CapturingExecutor:
+            def __init__(self) -> None:
+                self.calls = []
+
+            def submit(self, fn, *args):
+                self.calls.append((fn, args))
+                return Future()
+
+        queue = AnalysisTaskQueue(max_workers=1)
+        executor = CapturingExecutor()
+        queue._executor = executor
+        pipeline = MagicMock()
+
+        def analyze_stock(**kwargs):
+            code = kwargs["stock_code"]
+            if code == "000858":
+                return None
+            kwargs["analysis_result_callback"](SimpleNamespace(code=code, name=code))
+            return {"stock_code": code, "stock_name": code}
+
+        service = MagicMock()
+        service.analyze_stock.side_effect = analyze_stock
+        with patch("src.config.get_config", return_value=SimpleNamespace(single_stock_notify=False)), patch(
+            "src.services.analysis_service.AnalysisService", return_value=service,
+        ), patch("src.core.pipeline.StockAnalysisPipeline", return_value=pipeline):
+            accepted, _ = queue.submit_tasks_batch(
+                ["600519", "000858", "000001"], notify=True,
+            )
+            for fn, args in executor.calls:
+                fn(*args)
+
+        self.assertEqual(len(accepted), 3)
+        self.assertEqual([call.kwargs["send_notification"] for call in service.analyze_stock.call_args_list], [False] * 3)
+        pipeline._send_notifications.assert_called_once()
+        sent_results = pipeline._send_notifications.call_args.args[0]
+        self.assertEqual([result.code for result in sent_results], ["600519", "000001"])
+        self.assertEqual(queue._notification_batches, {})
+
+    def test_single_stock_notify_keeps_per_stock_batch_delivery(self) -> None:
+        class CapturingExecutor:
+            def __init__(self) -> None:
+                self.calls = []
+
+            def submit(self, fn, *args):
+                self.calls.append((fn, args))
+                return Future()
+
+        queue = AnalysisTaskQueue(max_workers=1)
+        executor = CapturingExecutor()
+        queue._executor = executor
+        with patch("src.config.get_config", return_value=SimpleNamespace(single_stock_notify=True)):
+            queue.submit_tasks_batch(["600519", "000858"], notify=True)
+
+        self.assertEqual([args[4] for _, args in executor.calls], [True, True])
+        self.assertEqual(queue._notification_batches, {})
+
+    def test_batch_without_notification_does_not_create_aggregate_delivery(self) -> None:
+        class CapturingExecutor:
+            def __init__(self) -> None:
+                self.calls = []
+
+            def submit(self, fn, *args):
+                self.calls.append((fn, args))
+                return Future()
+
+        queue = AnalysisTaskQueue(max_workers=1)
+        executor = CapturingExecutor()
+        queue._executor = executor
+        with patch("src.config.get_config", return_value=SimpleNamespace(single_stock_notify=False)):
+            accepted, duplicates = queue.submit_tasks_batch(
+                ["600519", "600519", "000001"], notify=False,
+            )
+
+        self.assertEqual(len(accepted), 2)
+        self.assertEqual(len(duplicates), 1)
+        self.assertEqual([args[4] for _, args in executor.calls], [False, False])
+        self.assertEqual([args[-1] for _, args in executor.calls], [None, None])
+        self.assertEqual(queue._notification_batches, {})
 
     def test_batch_submit_ignores_blank_stock_codes(self) -> None:
         queue = AnalysisTaskQueue(max_workers=1)

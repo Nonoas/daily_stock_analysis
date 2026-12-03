@@ -1093,6 +1093,39 @@ class TestEmailSender(unittest.TestCase):
         )
         server.quit.assert_called_once()
 
+    @mock.patch("smtplib.SMTP_SSL")
+    def test_aggregate_email_keeps_original_subject_and_date(self, mock_smtp_ssl):
+        sender = EmailSender(_config(
+            email_sender="a@qq.com", email_password="p", email_receivers=["b@qq.com"],
+        ))
+        with mock.patch("src.notification_sender.email_sender.datetime") as frozen_datetime:
+            frozen_datetime.now.return_value.strftime.return_value = "2026-12-03"
+            self.assertTrue(sender.send_to_email("aggregate report"))
+            self.assertTrue(sender._send_email_with_inline_image(b"PNG_BYTES"))
+
+        for call in mock_smtp_ssl.return_value.send_message.call_args_list:
+            msg = call.args[0]
+            self.assertEqual(
+                str(make_header(decode_header(msg["Subject"]))),
+                "📈 股票智能分析报告 - 2026-12-03",
+            )
+
+    @mock.patch("smtplib.SMTP_SSL")
+    def test_send_image_email_uses_report_subject(self, mock_smtp_ssl):
+        sender = EmailSender(_config(
+            email_sender="a@qq.com", email_password="p", email_receivers=["b@qq.com"],
+        ))
+
+        self.assertTrue(sender._send_email_with_inline_image(
+            b"PNG_BYTES", subject="股票分析｜华勤技术(603296)｜2026-12-02",
+        ))
+
+        msg = mock_smtp_ssl.return_value.send_message.call_args[0][0]
+        self.assertEqual(
+            str(make_header(decode_header(msg["Subject"]))),
+            "股票分析｜华勤技术(603296)｜2026-12-02",
+        )
+
 
 class TestNtfySender(unittest.TestCase):
     """Unit tests for NtfySender."""

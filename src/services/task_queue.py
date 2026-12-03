@@ -206,6 +206,14 @@ class DuplicateTaskError(Exception):
         super().__init__(f"股票 {stock_code} 正在分析中 (task_id: {existing_task_id})")
 
 
+@dataclass
+class _BatchNotification:
+    task_ids: List[str]
+    pending: set[str]
+    report_type: str
+    results: Dict[str, Any] = field(default_factory=dict)
+
+
 class AnalysisTaskQueue:
     """
     异步分析任务队列
@@ -241,6 +249,7 @@ class AnalysisTaskQueue:
         self._tasks: Dict[str, TaskInfo] = {}           # task_id -> TaskInfo
         self._analyzing_stocks: Dict[str, str] = {}     # dedupe_key -> task_id
         self._futures: Dict[str, Future] = {}           # task_id -> Future
+        self._notification_batches: Dict[str, _BatchNotification] = {}
         
         # SSE 订阅者列表（asyncio.Queue 实例）
         self._subscribers: List['AsyncQueue'] = []
@@ -489,6 +498,16 @@ class AnalysisTaskQueue:
                 if normalized:
                     canonical_codes.append(normalized)
 
+        # Web/API batch requests otherwise bypass SINGLE_STOCK_NOTIFY and send
+        # from each independent worker. Hold successful results for one report.
+        from src.config import get_config
+
+        aggregate_notify = (
+            notify and len(canonical_codes) > 1
+            and not getattr(get_config(), "single_stock_notify", False)
+        )
+        notification_batch_id = uuid.uuid4().hex if aggregate_notify else None
+
         with self._data_lock:
             for idx, stock_code in enumerate(canonical_codes):
                 analysis_target = targets_by_index.get(idx)
@@ -529,10 +548,11 @@ class AnalysisTaskQueue:
                         stock_code,
                         report_type,
                         force_refresh,
-                        notify,
+                        notify and not aggregate_notify,
                         task_skills,
                         report_language,
                         analysis_target,
+                        notification_batch_id,
                     )
                 except Exception:
                     # Roll back the current batch to avoid partial submission.
@@ -543,6 +563,14 @@ class AnalysisTaskQueue:
                 accepted.append(task_info)
                 created_task_ids.append(task_id)
                 logger.info(f"[TaskQueue] 任务已提交: {stock_code} -> {task_id}")
+
+            if notification_batch_id and accepted:
+                task_ids = [task.task_id for task in accepted]
+                self._notification_batches[notification_batch_id] = _BatchNotification(
+                    task_ids=task_ids,
+                    pending=set(task_ids),
+                    report_type=report_type,
+                )
 
             # Keep task_created ordered before worker-emitted task_started/task_completed.
             # Broadcasting here also preserves batch rollback semantics because we only
@@ -765,6 +793,7 @@ class AnalysisTaskQueue:
         skills: Optional[List[str]] = None,
         report_language: Optional[str] = None,
         analysis_target: Optional[Any] = None,
+        notification_batch_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         执行分析任务（在线程池中运行）
@@ -815,6 +844,10 @@ class AnalysisTaskQueue:
                     trigger_source=query_source,
                     event_sink=lambda event: self.append_task_flow_event(task_id, event),
                 )
+            captured_results: List[Any] = []
+            analysis_kwargs = {}
+            if notification_batch_id:
+                analysis_kwargs["analysis_result_callback"] = captured_results.append
             result = service.analyze_stock(
                 stock_code=stock_code,
                 report_type=report_type,
@@ -829,6 +862,7 @@ class AnalysisTaskQueue:
                 portfolio_context=portfolio_context,
                 report_language=report_language,
                 analysis_target=analysis_target,
+                **analysis_kwargs,
             )
             reset_run_diagnostic_context(diag_token)
             diag_token = None
@@ -855,6 +889,11 @@ class AnalysisTaskQueue:
                 
                 self._broadcast_event("task_completed", task.to_dict())
                 logger.info(f"[TaskQueue] 任务完成: {task_id} ({stock_code})")
+                if notification_batch_id:
+                    self._finish_notification_batch(
+                        notification_batch_id, task_id,
+                        captured_results[0] if captured_results else None,
+                    )
                 
                 # 清理过期任务
                 self._cleanup_old_tasks()
@@ -887,11 +926,42 @@ class AnalysisTaskQueue:
                         del self._analyzing_stocks[dedupe_key]
             
             self._broadcast_event("task_failed", task.to_dict())
+            if notification_batch_id:
+                self._finish_notification_batch(notification_batch_id, task_id, None)
             
             # 清理过期任务
             self._cleanup_old_tasks()
             
             return None
+
+    def _finish_notification_batch(
+        self, batch_id: str, task_id: str, analysis_result: Optional[Any],
+    ) -> None:
+        """Send one aggregate report after all accepted tasks reach a terminal state."""
+        with self._data_lock:
+            batch = self._notification_batches.get(batch_id)
+            if batch is None or task_id not in batch.pending:
+                return
+            batch.pending.remove(task_id)
+            if analysis_result is not None:
+                batch.results[task_id] = analysis_result
+            if batch.pending:
+                return
+            del self._notification_batches[batch_id]
+            results = [batch.results[key] for key in batch.task_ids if key in batch.results]
+            report_type = batch.report_type
+
+        if not results:
+            return
+        try:
+            from src.config import get_config
+            from src.core.pipeline import StockAnalysisPipeline
+            from src.enums import ReportType
+
+            pipeline = StockAnalysisPipeline(config=get_config(), save_context_snapshot=False)
+            pipeline._send_notifications(results, ReportType.from_str(report_type))
+        except Exception:
+            logger.exception("[TaskQueue] 批量分析汇总通知发送失败: %s", batch_id)
 
     def _execute_background_task(
         self,

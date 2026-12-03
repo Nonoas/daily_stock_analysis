@@ -2659,6 +2659,7 @@ class NotificationService(
         image_bytes: Optional[bytes],
         email_stock_codes: Optional[List[str]],
         email_send_to_all: bool,
+        email_subject: Optional[str] = None,
         route_type: Optional[str] = None,
     ) -> bool:
         use_image = self._should_use_image_for_channel(channel, image_bytes)
@@ -2688,10 +2689,13 @@ class NotificationService(
             elif email_stock_codes and self._stock_email_groups:
                 receivers = self.get_receivers_for_stocks(email_stock_codes)
             if use_image:
-                return self._send_email_with_inline_image(image_bytes, receivers=receivers)
+                return self._send_email_with_inline_image(
+                    image_bytes, receivers=receivers, subject=email_subject,
+                )
             return self.send_to_email(
                 sanitized_content,
                 receivers=receivers,
+                subject=email_subject,
             )
         if channel == NotificationChannel.PUSHOVER:
             return self.send_to_pushover(content)
@@ -2728,6 +2732,7 @@ class NotificationService(
         dedup_key: Optional[str] = None,
         cooldown_key: Optional[str] = None,
         structured_payload: Optional[Dict[str, Any]] = None,
+        email_subject: Optional[str] = None,
     ) -> NotificationDispatchResult:
         """
         Send a notification and return per-channel diagnostics.
@@ -2744,6 +2749,7 @@ class NotificationService(
             content: 消息内容（Markdown 格式）
             email_stock_codes: 股票代码列表（可选，用于邮件渠道路由到对应分组邮箱，Issue #268）
             email_send_to_all: 邮件是否发往所有配置邮箱（用于大盘复盘等无股票归属的内容）
+            email_subject: 可选邮件主题，仅影响邮件渠道
             route_type: 通知路由类型；None 保持旧行为，report/alert/system_error 按配置过滤静态渠道
             severity: 通知严重级别；未设置时按路由类型推断
             dedup_key: 可选稳定去重 key；未设置时使用内容 hash
@@ -2883,6 +2889,7 @@ class NotificationService(
                     image_bytes=image_bytes,
                     email_stock_codes=email_stock_codes,
                     email_send_to_all=email_send_to_all,
+                    email_subject=email_subject,
                     route_type=route_type,
                 )
                 latency_ms = int((time.monotonic() - started_at) * 1000)
@@ -2946,6 +2953,7 @@ class NotificationService(
         dedup_key: Optional[str] = None,
         cooldown_key: Optional[str] = None,
         structured_payload: Optional[Dict[str, Any]] = None,
+        email_subject: Optional[str] = None,
     ) -> bool:
         """
         统一发送接口 - 向所有已配置的渠道发送。
@@ -2957,6 +2965,7 @@ class NotificationService(
             content,
             email_stock_codes=email_stock_codes,
             email_send_to_all=email_send_to_all,
+            email_subject=email_subject,
             route_type=route_type,
             severity=severity,
             dedup_key=dedup_key,

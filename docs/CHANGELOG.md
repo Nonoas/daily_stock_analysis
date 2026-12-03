@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > Release notes are generated from merged PRs and archived here by version. For the published notes, see [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases).
 
 ## [Unreleased]
+- [修复] Web/API 批量分析遵循关闭逐股通知后的汇总语义，股票邮件分组按收件邮箱汇总同批结果；汇总邮件保留原标题与日期，单股即时邮件主题显示股票名称和代码，并明确界面聚合说明。
 
 - [修复] GitHub OAuth Client ID 和回调地址的配置控件类型改为 API 支持的 `text`，修复系统配置及配置 schema 接口校验失败导致设置页无法加载的问题。
 - [修复] 镜像更新兼容 Docker Compose 2.26.1，移除 `run/up --pull` 参数，改由实例配置 `pull_policy: never` 限定使用已加载的本地镜像，认证预检与回滚保持相同策略。

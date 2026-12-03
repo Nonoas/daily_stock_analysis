@@ -56,6 +56,7 @@ class _TrackingNotifier:
         self,
         content,
         email_stock_codes=None,
+        email_subject=None,
         route_type=None,
         severity=None,
         dedup_key=None,
@@ -167,6 +168,7 @@ class TestPipelineSingleStockNotify(unittest.TestCase):
         pipeline.notifier.send.assert_called_once_with(
             "brief:600519",
             email_stock_codes=["600519"],
+            email_subject="股票分析｜股票600519(600519)｜2030-01-02",
             route_type="report",
             severity="info",
             dedup_key="report:single:600519:brief",

@@ -4110,6 +4110,7 @@ class StockAnalysisPipeline:
 
                 send_kwargs: Dict[str, Any] = {
                     "email_stock_codes": [stock_code],
+                    "email_subject": self._single_stock_email_subject(result),
                     "route_type": "report",
                     "severity": "info",
                     "dedup_key": f"report:single:{stock_code}:{report_type.value}",
@@ -4501,22 +4502,15 @@ class StockAnalysisPipeline:
                         )
                     elif channel == NotificationChannel.EMAIL:
                         if stock_email_groups:
-                            code_to_emails: Dict[str, Optional[List[str]]] = {}
+                            # A receiver may belong to several stock groups. Build one
+                            # report per mailbox so overlapping groups do not send that
+                            # mailbox several partial reports for the same batch.
+                            email_to_results: Dict[str, List[AnalysisResult]] = defaultdict(list)
                             for r in results:
-                                if r.code not in code_to_emails:
-                                    canonical = normalize_stock_code(r.code)
-                                    emails = []
-                                    for stocks, emails_list in stock_email_groups:
-                                        if canonical in stocks:
-                                            emails.extend(emails_list)
-                                    code_to_emails[r.code] = list(dict.fromkeys(emails)) if emails else None
-                            emails_to_results: Dict[Optional[Tuple], List] = defaultdict(list)
-                            for r in results:
-                                recs = code_to_emails.get(r.code)
-                                key = tuple(recs) if recs else None
-                                emails_to_results[key].append(r)
-                            for key, group_results in emails_to_results.items():
-                                receivers = list(key) if key is not None else None
+                                for receiver in self.notifier.get_receivers_for_stocks([r.code]):
+                                    email_to_results[receiver].append(r)
+                            for receiver, group_results in email_to_results.items():
+                                receivers = [receiver]
 
                                 def _send_email_group(
                                     group_results=group_results,
@@ -4788,6 +4782,15 @@ class StockAnalysisPipeline:
                 self.notifier.release_noise_control(noise_decision)
             import traceback
             logger.error(f"发送通知失败: {e}\n{traceback.format_exc()}")
+
+    @staticmethod
+    def _single_stock_email_subject(result: AnalysisResult) -> str:
+        """Keep the stock identity visible before mail clients truncate the subject."""
+        code = str(getattr(result, "code", "") or "").strip()
+        name = str(getattr(result, "name", "") or "").strip()
+        stock_summary = f"{name}({code})" if name and name != code else code or name
+        date_str = datetime.now().strftime("%Y-%m-%d")
+        return f"股票分析｜{stock_summary}｜{date_str}"
 
     def _generate_aggregate_report(
         self,

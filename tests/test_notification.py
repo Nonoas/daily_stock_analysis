@@ -2309,7 +2309,34 @@ class TestNotificationServiceReportGeneration(unittest.TestCase):
         service.send_to_email.assert_called_once_with(
             "# 🎯 Market Review\n\nBody",
             receivers=None,
+            subject=None,
         )
+
+    @mock.patch("src.notification.get_config")
+    def test_stock_email_subject_reaches_text_and_image_sender(
+        self, mock_get_config: mock.MagicMock,
+    ):
+        mock_get_config.return_value = _make_config(
+            email_sender="user@qq.com", email_password="PASS",
+        )
+        service = NotificationService()
+        subject = "股票分析｜贵州茅台(600519)｜2026-12-03"
+        with mock.patch.object(service, "send_to_email", return_value=True) as text_sender:
+            self.assertTrue(service._send_to_static_channel(
+                NotificationChannel.EMAIL, "report", image_bytes=None,
+                email_stock_codes=["600519"], email_send_to_all=False,
+                email_subject=subject, route_type="report",
+            ))
+            text_sender.assert_called_once_with("report", receivers=None, subject=subject)
+
+        with mock.patch.object(service, "_should_use_image_for_channel", return_value=True), \
+             mock.patch.object(service, "_send_email_with_inline_image", return_value=True) as image_sender:
+            self.assertTrue(service._send_to_static_channel(
+                NotificationChannel.EMAIL, "report", image_bytes=b"image",
+                email_stock_codes=["600519"], email_send_to_all=False,
+                email_subject=subject, route_type="report",
+            ))
+            image_sender.assert_called_once_with(b"image", receivers=None, subject=subject)
 
     @mock.patch("src.notification.get_config")
     def test_static_text_channels_strip_hidden_market_metadata_before_sender(

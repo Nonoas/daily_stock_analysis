@@ -47,6 +47,10 @@ class _FakeNotifier:
         )
         self._send_email_with_inline_image = MagicMock(return_value=True)
         self.send_to_email = MagicMock(return_value=True)
+        self.get_receivers_for_stocks = MagicMock(
+            side_effect=lambda codes: ["group@example.com"]
+            if codes[0] == "000001" else ["default@example.com"]
+        )
 
     @staticmethod
     def _generate_dashboard_report(results):
@@ -81,7 +85,7 @@ class TestPipelineEmailGroupImageRouting(unittest.TestCase):
         pipeline.notifier.send_to_email.assert_not_called()
         called_receivers = [kwargs.get("receivers") for _, kwargs in pipeline.notifier._send_email_with_inline_image.call_args_list]
         self.assertIn(["group@example.com"], called_receivers)
-        self.assertIn(None, called_receivers)
+        self.assertIn(["default@example.com"], called_receivers)
 
     @patch("src.md2img.markdown_to_image", return_value=None)
     def test_send_notifications_email_group_falls_back_to_text_when_image_unavailable(self, _mock_md2img):
@@ -94,7 +98,7 @@ class TestPipelineEmailGroupImageRouting(unittest.TestCase):
         self.assertEqual(pipeline.notifier.send_to_email.call_count, 2)
         called_receivers = [kwargs.get("receivers") for _, kwargs in pipeline.notifier.send_to_email.call_args_list]
         self.assertIn(["group@example.com"], called_receivers)
-        self.assertIn(None, called_receivers)
+        self.assertIn(["default@example.com"], called_receivers)
 
     @patch("src.md2img.markdown_to_image", return_value=None)
     def test_send_notifications_email_text_fallback_strips_hidden_market_metadata(self, _mock_md2img):
@@ -122,7 +126,7 @@ class TestPipelineEmailGroupImageRouting(unittest.TestCase):
         self.assertEqual(pipeline.notifier.send_to_email.call_count, 2)
         called_receivers = [kwargs.get("receivers") for _, kwargs in pipeline.notifier.send_to_email.call_args_list]
         self.assertIn(["group@example.com"], called_receivers)
-        self.assertIn(None, called_receivers)
+        self.assertIn(["default@example.com"], called_receivers)
 
     @patch("src.md2img.markdown_to_image", return_value=None)
     def test_email_group_diagnostics_only_patch_group_results(self, _mock_md2img):
@@ -145,7 +149,32 @@ class TestPipelineEmailGroupImageRouting(unittest.TestCase):
         self.assertEqual(calls[1].kwargs["query_id"], "query-default")
         self.assertEqual(calls[1].kwargs["code"], "600519")
         self.assertEqual(calls[1].kwargs["notification_runs"][0]["status"], "success")
-        self.assertEqual(calls[1].kwargs["notification_runs"][0]["channel"], "email:default")
+        self.assertEqual(calls[1].kwargs["notification_runs"][0]["channel"], "email:default@example.com")
+
+    @patch("src.md2img.markdown_to_image", return_value=None)
+    def test_overlapping_groups_send_one_report_per_mailbox(self, _mock_md2img):
+        pipeline = self._build_pipeline()
+        pipeline.config.stock_email_groups = [
+            (["000001"], ["shared@example.com", "first@example.com"]),
+            (["600519"], ["shared@example.com", "second@example.com"]),
+        ]
+        pipeline.notifier.get_receivers_for_stocks.side_effect = lambda codes: (
+            ["shared@example.com", "first@example.com"] if codes[0] == "000001"
+            else ["shared@example.com", "second@example.com"]
+        )
+
+        pipeline._send_notifications(self._make_results(), ReportType.SIMPLE)
+
+        sent = {
+            call.kwargs["receivers"][0]: call.args[0]
+            for call in pipeline.notifier.send_to_email.call_args_list
+        }
+        self.assertEqual(len(sent), 3)
+        self.assertEqual(sent["shared@example.com"], "report:000001,600519")
+        self.assertEqual(sent["first@example.com"], "report:000001")
+        self.assertEqual(sent["second@example.com"], "report:600519")
+        for call in pipeline.notifier.send_to_email.call_args_list:
+            self.assertNotIn("subject", call.kwargs)
 
 
 class _FakeWechatNotifier:
