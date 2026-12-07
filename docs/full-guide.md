@@ -725,12 +725,16 @@ docker compose --env-file deployment.env -f docker/docker-compose.yml \
 
 离线包跨 Docker 版本更新时，经典镜像存储可能返回配置摘要，containerd 镜像存储可能返回 OCI manifest/index 摘要。更新脚本在 SHA256 包校验后，验证同一镜像配置对应的摘要引用链，再检查加载镜像及运行容器身份；不会跳过身份校验。若旧脚本报 `Loaded image ID differs from package metadata`，只需上传最新版 `scripts/update-image.sh` 覆盖服务器脚本并重跑，现有 `image.tar` 和 `image.json` 可保留。新打包脚本使用归档内配置摘要写入 `image_id`。
 
-Windows 离线部署统一使用本仓库的 `docker/docker-compose.yml`，不再要求服务器单独维护 `compose.yaml`。运行 `scripts/package-image.cmd`（默认 `linux/amd64`，ARM64 使用 `scripts\package-image.cmd linux/arm64`），要求 Docker Desktop 使用 Linux 容器、项目 `.venv` 或 `venv` 中有 Python 3.10+。打包包含当前工作区（含未提交改动），生成的 `dist/docker-image/` 包含四个文件：
+Windows 离线部署统一使用本仓库的 `docker/docker-compose.yml`，不再要求服务器单独维护 `compose.yaml`。运行 `scripts/package-image.cmd`（默认 `linux/amd64`，ARM64 使用 `scripts\package-image.cmd linux/arm64`），要求 Docker Desktop 使用 Linux 容器，并有 Python 3.10+（优先项目 `.venv` / `venv`，否则使用系统 Python）。打包包含当前工作区（含未提交改动），生成的 `dist/docker-image/` 包含四个文件：
 
 - `image.tar`：镜像归档；
 - `image.json`：镜像及 Compose 模板的校验信息；
 - `compose.template.yml`：项目 Compose 的原样副本，不应在导出目录单独维护；
 - `update-image.sh`：服务器更新与迁移入口。
+
+镜像构建在项目 `docker/Dockerfile` 中固定优先使用清华 Debian 与 pip 镜像站，连接失败时明确重试官方源；直接运行 `scripts\package-image.cmd` 即可，无需设置主机环境变量。Docker 缓存会复用成功的安装层，普通应用代码改动不会重新安装系统或 Python 依赖；修改 Dockerfile、依赖文件、基础镜像或清理构建缓存后仍需重新安装。基础镜像元数据由本机 Docker Engine 获取，若其全局 `registry-mirrors` 指向失效镜像站，须在该机器上修正 Docker Engine 配置。
+
+FXMacroData v0.1.0 的官方 wheel 已随仓库提供并校验 SHA256，Python 依赖安装不再需要从 GitHub Release 下载此文件；其余 Python 依赖仍由 pip 配置的包源安装。
 
 将四个文件上传到现有部署目录，保留原有 `deployment.env`、`state/` 和首次迁移时的旧 Compose 文件，然后运行：
 

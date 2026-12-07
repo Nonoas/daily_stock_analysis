@@ -28,7 +28,11 @@ ENV TZ=Asia/Shanghai
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
 
 # 安装系统依赖（wkhtmltopdf 含 wkhtmltoimage，用于 Markdown 转图片 Issue #289）
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN set -eu; \
+    cp /etc/apt/sources.list.d/debian.sources /tmp/debian.sources; \
+    for mirror in https://mirrors.tuna.tsinghua.edu.cn http://deb.debian.org; do \
+      sed "s|http://deb.debian.org|${mirror}|g" /tmp/debian.sources > /etc/apt/sources.list.d/debian.sources; \
+      if apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     curl \
     gosu \
@@ -37,8 +41,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-noto-cjk \
     libjpeg62-turbo \
     libxrender1 \
-    libxext6 \
-    && rm -rf /var/lib/apt/lists/*
+    libxext6; then \
+        rm -rf /var/lib/apt/lists/* /tmp/debian.sources; \
+        exit 0; \
+      fi; \
+      echo "apt source ${mirror} failed; trying the next source" >&2; \
+    done; \
+    exit 1
 
 # 创建非 root 用户 (UID 1000)
 RUN groupadd -g 1000 dsa && \
@@ -46,9 +55,13 @@ RUN groupadd -g 1000 dsa && \
 
 # 复制依赖文件
 COPY requirements.txt .
+COPY vendor/fxmacrodata_public_client-0.1.0-py3-none-any.whl ./vendor/
 
-# 安装 Python 依赖
-RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
+# 安装 Python 依赖；镜像站不可用时回到 PyPI 官方源。
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --index-url https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt \
+    || (echo "pip mirror failed; retrying the official index" >&2 \
+        && pip install --index-url https://pypi.org/simple -r requirements.txt)
 
 # 复制应用代码
 COPY *.py ./

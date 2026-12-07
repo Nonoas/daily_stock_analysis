@@ -1,17 +1,29 @@
 @echo off
 setlocal DisableDelayedExpansion
 set "IMAGE_PYTHON="
+set "IMAGE_PYTHON_ARGS="
 if exist "%~dp0..\.venv\Scripts\python.exe" set "IMAGE_PYTHON=%~dp0..\.venv\Scripts\python.exe"
 if defined IMAGE_PYTHON goto run
 if exist "%~dp0..\venv\Scripts\python.exe" set "IMAGE_PYTHON=%~dp0..\venv\Scripts\python.exe"
 if defined IMAGE_PYTHON goto run
-echo ERROR: Create a project .venv or venv with Python 3.10 or later first.
+py -3 -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>&1
+if not errorlevel 1 (
+    set "IMAGE_PYTHON=py"
+    set "IMAGE_PYTHON_ARGS=-3"
+    goto run
+)
+python -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>&1
+if not errorlevel 1 (
+    set "IMAGE_PYTHON=python"
+    goto run
+)
+echo ERROR: Python 3.10 or later is required. Install Python or create a project .venv or venv.
 pause
 exit /b 1
 
 :run
 set "PYTHONUTF8=1"
-"%IMAGE_PYTHON%" -I -c "import pathlib,sys; p=pathlib.Path(sys.argv[1]); code=p.read_text(encoding='utf-8').split('\n# BEGIN_IMAGE_PYTHON\n',1)[1]; exec(compile(code,str(p),'exec'))" "%~f0" "%~dp0.." %*
+"%IMAGE_PYTHON%" %IMAGE_PYTHON_ARGS% -I -c "import pathlib,sys; p=pathlib.Path(sys.argv[1]); code=p.read_text(encoding='utf-8').split('\n# BEGIN_IMAGE_PYTHON\n',1)[1]; exec(compile(code,str(p),'exec'))" "%~f0" "%~dp0.." %*
 set "IMAGE_EXIT=%ERRORLEVEL%"
 pause
 exit /b %IMAGE_EXIT%

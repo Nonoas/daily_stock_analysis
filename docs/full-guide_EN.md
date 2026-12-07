@@ -682,7 +682,13 @@ After successful startup, delete the root legacy `compose.yaml` and `.image-upda
 
 Across Docker versions, classic image stores may report the config digest while containerd stores may report an OCI manifest/index digest. After verifying the archive SHA256, the updater checks the digest reference chain for the same image config, then validates the loaded image and running container; identity verification is not bypassed. If an older updater reports `Loaded image ID differs from package metadata`, upload the latest `scripts/update-image.sh` and rerun it; keep the existing `image.tar` and `image.json`. New packages record the exported config digest as `image_id`.
 
-Offline deployment now uses the repository's `docker/docker-compose.yml` as its base. Run `scripts/package-image.cmd` (default `linux/amd64`; pass `linux/arm64` for ARM64) with Docker Desktop in Linux mode and Python 3.10+ in the project `.venv` or `venv`. It packages the current working tree, including uncommitted changes. Upload all four files from `dist/docker-image/`: `image.tar`, `image.json`, `compose.template.yml` (an unchanged copy of the repository Compose), and `update-image.sh`. Keep the server's `deployment.env`, `state/`, and original Compose files for the initial migration. Run:
+Offline deployment now uses the repository's `docker/docker-compose.yml` as its base. Run `scripts/package-image.cmd` (default `linux/amd64`; pass `linux/arm64` for ARM64) with Docker Desktop in Linux mode and Python 3.10+ (the project `.venv` or `venv` is preferred; system Python is used otherwise). It packages the current working tree, including uncommitted changes. Upload all four files from `dist/docker-image/`: `image.tar`, `image.json`, `compose.template.yml` (an unchanged copy of the repository Compose), and `update-image.sh`. Keep the server's `deployment.env`, `state/`, and original Compose files for the initial migration.
+
+The project `docker/Dockerfile` uses the Tsinghua Debian and pip mirrors by default and explicitly retries official sources if a mirror fails. Run `scripts\package-image.cmd` directly; no host environment variables are needed. Docker reuses successful installation layers, so ordinary application code changes do not reinstall system or Python dependencies. Changes to the Dockerfile, dependency files or base images, or clearing the build cache, still require reinstalling. Base-image metadata is fetched by the local Docker Engine; a broken global `registry-mirrors` entry must be corrected on that machine.
+
+The official FXMacroData v0.1.0 wheel is now bundled with the repository and SHA256 verified, so installing Python dependencies no longer downloads this file from GitHub Releases. Other Python dependencies still use the configured pip index.
+
+On the server, run:
 
 ```bash
 bash update-image.sh

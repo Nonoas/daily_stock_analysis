@@ -299,6 +299,16 @@ class ManagedComposeTests(ImageUpdateTests):
 
 
 class ImagePackageTests(unittest.TestCase):
+    def test_bundled_fxmacrodata_wheel_is_pinned_and_in_docker_context(self):
+        name = "fxmacrodata_public_client-0.1.0-py3-none-any.whl"
+        wheel = REPO / "vendor" / name
+        self.assertEqual(
+            hashlib.sha256(wheel.read_bytes()).hexdigest(),
+            "5c60ff217243ff4001f178d4fdd8c3c8ce29001ad1ea0a170ed96606f0dd07c8",
+        )
+        self.assertIn("./vendor/" + name, (REPO / "requirements.txt").read_text(encoding="utf-8"))
+        self.assertIn("COPY vendor/" + name, (REPO / "docker/Dockerfile").read_text(encoding="utf-8"))
+
     def test_package_checksums_export_and_delivers_lf_updater(self):
         module = load_script("package-image.cmd", "\n# BEGIN_IMAGE_PYTHON\n")
         with tempfile.TemporaryDirectory(prefix="image package ") as folder:
@@ -333,6 +343,7 @@ class ImagePackageTests(unittest.TestCase):
             self.assertEqual(metadata["compose_sha256"], hashlib.sha256((package / "compose.template.yml").read_bytes()).hexdigest())
             self.assertNotIn(b"\r", (package / "update-image.sh").read_bytes())
             self.assertTrue(any("--platform" in call and "linux/amd64" in call for call in calls))
+            self.assertTrue(any("build" in call and "--build-arg" not in call for call in calls))
 
 
 if __name__ == "__main__":
